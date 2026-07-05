@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# saved recordings (keep folder structure)
+/data/recordings/*
+!/data/recordings/.gitkeep
