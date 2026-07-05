@@ -14,7 +14,15 @@ import {
 } from "@/lib/devices";
 import { createAudioEnhancer, type AudioEnhancerChain } from "@/lib/audioEnhancer";
 import { convertBlobToMp3, isLargeRecording } from "@/lib/mp3";
+import {
+  captureScreen,
+  combineScreenAndAudio,
+  getBestVideoMimeType,
+  HIGH_QUALITY_VIDEO_BITRATE,
+  stopStream,
+} from "@/lib/screen";
 import AudioPlayer from "@/components/AudioPlayer";
+import ScreenPreview from "@/components/ScreenPreview";
 import WaveformVisualizer from "@/components/WaveformVisualizer";
 
 export type RecorderStatus = "idle" | "recording" | "paused" | "preview";
@@ -30,6 +38,7 @@ interface AudioRecorderProps {
   enhancerEnabled: boolean;
   monitorMuted: boolean;
   onMonitorMutedChange: (muted: boolean) => void;
+  screenEnabled?: boolean;
   compact?: boolean;
 }
 
@@ -44,6 +53,7 @@ export default function AudioRecorder({
   enhancerEnabled,
   monitorMuted,
   onMonitorMutedChange,
+  screenEnabled = false,
   compact = false,
 }: AudioRecorderProps) {
   const [status, setStatus] = useState<RecorderStatus>("idle");
@@ -58,10 +68,13 @@ export default function AudioRecorder({
   const [convertProgress, setConvertProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [initializingEnhancer, setInitializingEnhancer] = useState(false);
+  const [isVideoRecording, setIsVideoRecording] = useState(false);
+  const [screenPreviewStream, setScreenPreviewStream] = useState<MediaStream | null>(null);
   const monitorMutedRef = useRef(monitorMuted);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const rawStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
   const enhancerRef = useRef<AudioEnhancerChain | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const monitorRef = useRef<HTMLAudioElement | null>(null);
@@ -131,6 +144,9 @@ export default function AudioRecorder({
     testTimeoutRef.current = null;
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     stopMonitor();
+    stopStream(screenStreamRef.current);
+    screenStreamRef.current = null;
+    setScreenPreviewStream(null);
     streamRef.current = null;
     rawStreamRef.current?.getTracks().forEach((t) => t.stop());
     rawStreamRef.current = null;
@@ -161,16 +177,33 @@ export default function AudioRecorder({
     setAudioBlob(null);
     setDuration(0);
     setRecordingName("");
+    setIsVideoRecording(false);
     setStatus("idle");
     chunksRef.current = [];
   };
 
   const startRecording = async (testMode = false) => {
+    if (screenEnabled && testMode) return;
+
     setError(null);
     prepareNewSession();
     setTestMode(testMode);
+    const withScreen = screenEnabled;
 
     try {
+      let screenStream: MediaStream | null = null;
+      if (withScreen) {
+        screenStream = await captureScreen();
+        screenStreamRef.current = screenStream;
+        setScreenPreviewStream(screenStream);
+        setIsVideoRecording(true);
+
+        const videoTrack = screenStream.getVideoTracks()[0];
+        if (videoTrack) {
+          videoTrack.onended = () => stopRecording();
+        }
+      }
+
       const rawStream = await navigator.mediaDevices.getUserMedia({
         audio: buildAudioConstraints(selectedInput, enhancerEnabled),
       });
@@ -185,12 +218,17 @@ export default function AudioRecorder({
 
       await startMonitor(chain.outputStream, monitorMutedRef.current);
 
-      const selectedMime = getBestMimeType();
+      const recordStream = withScreen
+        ? combineScreenAndAudio(screenStream!, chain.outputStream)
+        : chain.outputStream;
+
+      const selectedMime = withScreen ? getBestVideoMimeType() : getBestMimeType();
       setMimeType(selectedMime);
 
-      const recorder = new MediaRecorder(chain.outputStream, {
+      const recorder = new MediaRecorder(recordStream, {
         mimeType: selectedMime,
-        audioBitsPerSecond: 256000,
+        audioBitsPerSecond: 256_000,
+        ...(withScreen ? { videoBitsPerSecond: HIGH_QUALITY_VIDEO_BITRATE } : {}),
       });
 
       chunksRef.current = [];
@@ -234,10 +272,16 @@ export default function AudioRecorder({
     } catch {
       setInitializingEnhancer(false);
       setTestMode(false);
+      setIsVideoRecording(false);
+      stopStream(screenStreamRef.current);
+      screenStreamRef.current = null;
+      setScreenPreviewStream(null);
       setError(
-        enhancerEnabled
-          ? "تعذّر تشغيل عزل الضوضاء. جرّب إيقاف المحسّن أو تحقق من إذن الميكروفون."
-          : "تعذّر الوصول للميكروفون. تأكد من منح الإذن واختيار جهاز إدخال صحيح."
+        withScreen
+          ? "تعذّر تسجيل الشاشة. تأكد من اختيار نافذة أو شاشة ومنح الإذن."
+          : enhancerEnabled
+            ? "تعذّر تشغيل عزل الضوضاء. جرّب إيقاف المحسّن أو تحقق من إذن الميكروفون."
+            : "تعذّر الوصول للميكروفون. تأكد من منح الإذن واختيار جهاز إدخال صحيح."
       );
     }
   };
@@ -284,6 +328,7 @@ export default function AudioRecorder({
     setRecordingName("");
     setStatus("idle");
     setTestMode(false);
+    setIsVideoRecording(false);
     chunksRef.current = [];
   };
 
@@ -301,7 +346,7 @@ export default function AudioRecorder({
   };
 
   const downloadAsMp3 = async () => {
-    if (!audioBlob) return;
+    if (!audioBlob || isVideoRecording) return;
     setConverting(true);
     setConvertProgress(0);
     setError(null);
@@ -360,13 +405,19 @@ export default function AudioRecorder({
       <div className={`flex items-center justify-between ${compact ? "mb-3" : "mb-6"}`}>
         <div>
           <h2 className={`font-semibold text-zinc-900 dark:text-zinc-100 ${compact ? "text-sm" : "text-lg"}`}>
-            {isTestMode && isLive ? "اختبار سريع" : "تسجيل صوتي"}
+            {isTestMode && isLive
+              ? "اختبار سريع"
+              : screenEnabled || isVideoRecording
+                ? "تسجيل شاشة وصوت"
+                : "تسجيل صوتي"}
           </h2>
           {!compact && (
             <p className="text-sm text-zinc-500">
               {isTestMode && isLive
                 ? `تجربة ${QUICK_TEST_SECONDS} ثوانٍ مع السكريبت`
-                : `جودة عالية · 48kHz · MP3${enhancerEnabled ? " · عزل AI" : " · صوت خام"}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`}
+                : screenEnabled || isVideoRecording
+                  ? `1080p · 60fps · 12Mbps${enhancerEnabled ? " · عزل AI" : ""}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`
+                  : `جودة عالية · 48kHz · MP3${enhancerEnabled ? " · عزل AI" : " · صوت خام"}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`}
             </p>
           )}
         </div>
@@ -392,13 +443,21 @@ export default function AudioRecorder({
 
       {!compact && isLive && (
         <p className="mb-3 text-xs text-zinc-400">
-          {isTestMode
-            ? `اختبار ${QUICK_TEST_SECONDS} ثوانٍ${monitorMuted ? " · المخرج صامت" : " · تسمع صوتك على المخرج"}`
-            : monitorMuted
-              ? "التسجيل يعمل — المخرج صامت حتى لا يشوّش عليك"
-              : "تسجّل وتسمع صوتك مباشرة على المخرج المختار"}
+          {isVideoRecording
+            ? "يُسجَّل الشاشة مع صوت الميكروفون — أوقف المشاركة من المتصفح لإنهاء التسجيل"
+            : isTestMode
+              ? `اختبار ${QUICK_TEST_SECONDS} ثوانٍ${monitorMuted ? " · المخرج صامت" : " · تسمع صوتك على المخرج"}`
+              : monitorMuted
+                ? "التسجيل يعمل — المخرج صامت حتى لا يشوّش عليك"
+                : "تسجّل وتسمع صوتك مباشرة على المخرج المختار"}
         </p>
       )}
+
+      <ScreenPreview
+        stream={screenPreviewStream}
+        isActive={isLive && isVideoRecording}
+        isPaused={status === "paused"}
+      />
 
       <WaveformVisualizer
         analyser={analyser}
@@ -421,9 +480,9 @@ export default function AudioRecorder({
               className="flex items-center gap-2 rounded-xl bg-red-600 px-8 py-3 text-sm font-medium text-white transition hover:bg-red-700 active:scale-95 disabled:opacity-50"
             >
               <span className="h-3 w-3 rounded-full bg-white" />
-              بدء التسجيل
+              {screenEnabled ? "بدء تسجيل الشاشة" : "بدء التسجيل"}
             </button>
-            {hasScript && (
+            {hasScript && !screenEnabled && (
               <button
                 onClick={startQuickTest}
                 disabled={!selectedInput || initializingEnhancer}
@@ -500,11 +559,19 @@ export default function AudioRecorder({
             </div>
           )}
 
-          <AudioPlayer
-            src={audioUrl}
-            outputDeviceId={selectedOutput}
-            className="w-full"
-          />
+          {!isVideoRecording ? (
+            <AudioPlayer
+              src={audioUrl}
+              outputDeviceId={selectedOutput}
+              className="w-full"
+            />
+          ) : (
+            <video
+              src={audioUrl}
+              controls
+              className="w-full rounded-xl bg-black"
+            />
+          )}
 
           {!isTestMode && (
             <input
@@ -565,12 +632,14 @@ export default function AudioRecorder({
                 </button>
                 <button
                   onClick={downloadAsMp3}
-                  disabled={converting || isLargeRecording(duration, audioBlob.size)}
+                  disabled={converting || isLargeRecording(duration, audioBlob.size) || isVideoRecording}
                   className="flex-1 rounded-xl bg-blue-600 px-4 py-3 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
                   title={
-                    isLargeRecording(duration, audioBlob.size)
-                      ? "التسجيل طويل — استخدم التحميل الفوري"
-                      : undefined
+                    isVideoRecording
+                      ? "تحويل MP3 غير متاح لتسجيلات الشاشة"
+                      : isLargeRecording(duration, audioBlob.size)
+                        ? "التسجيل طويل — استخدم التحميل الفوري"
+                        : undefined
                   }
                 >
                   {converting ? `تحويل MP3 ${convertProgress}%` : "تحميل MP3"}

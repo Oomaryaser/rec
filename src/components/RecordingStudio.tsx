@@ -7,7 +7,10 @@ import ScriptPanel from "@/components/ScriptPanel";
 import RecordingsList from "@/components/RecordingsList";
 import { getSavedInputDevice, getSavedOutputDevice, getMonitorMuted, saveMonitorMuted } from "@/lib/devices";
 import { getEnhancerEnabled, preloadNoiseSuppression, saveEnhancerEnabled } from "@/lib/audioEnhancer";
+import { getScreenRecordingEnabled, saveScreenRecordingEnabled } from "@/lib/screen";
 import { QUICK_TEST_SECONDS } from "@/lib/audio";
+import { SCROLL_SPEED_DEFAULT } from "@/lib/script";
+import FloatingScriptPrompter from "@/components/FloatingScriptPrompter";
 
 type RecorderStatus = "idle" | "recording" | "paused" | "preview";
 type Tab = "record" | "settings" | "saved";
@@ -29,10 +32,15 @@ export default function RecordingStudio() {
   const [selectedOutput, setSelectedOutput] = useState("");
   const [isTestMode, setIsTestMode] = useState(false);
   const [enhancerEnabled, setEnhancerEnabled] = useState(true);
+  const [screenEnabled, setScreenEnabled] = useState(false);
   const [monitorMuted, setMonitorMuted] = useState(true);
+  const [scrollSpeed, setScrollSpeed] = useState(SCROLL_SPEED_DEFAULT);
+  const [fontSize, setFontSize] = useState(26);
   const [tab, setTab] = useState<Tab>("record");
 
   const isLive = status === "recording" || status === "paused";
+  const useFloatingPrompter =
+    screenEnabled && isLive && script.trim().length > 0 && (status === "recording" || status === "paused");
 
   useEffect(() => {
     const saved = localStorage.getItem(SCRIPT_STORAGE_KEY);
@@ -40,6 +48,7 @@ export default function RecordingStudio() {
     setSelectedInput(getSavedInputDevice());
     setSelectedOutput(getSavedOutputDevice());
     setEnhancerEnabled(getEnhancerEnabled());
+    setScreenEnabled(getScreenRecordingEnabled());
     setMonitorMuted(getMonitorMuted());
     if (getEnhancerEnabled()) preloadNoiseSuppression().catch(() => {});
   }, []);
@@ -64,6 +73,11 @@ export default function RecordingStudio() {
     saveMonitorMuted(v);
   };
 
+  const handleScreenChange = (v: boolean) => {
+    setScreenEnabled(v);
+    saveScreenRecordingEnabled(v);
+  };
+
   return (
     <div className="flex flex-col gap-4">
       {!isLive && (
@@ -85,7 +99,19 @@ export default function RecordingStudio() {
       )}
 
       {tab === "record" && (
-        <div className={`flex flex-col gap-4 ${isLive ? "min-h-[70vh]" : ""}`}>
+        <div className={`flex flex-col gap-4 ${isLive && !useFloatingPrompter ? "min-h-[70vh]" : ""}`}>
+          <FloatingScriptPrompter
+            enabled={useFloatingPrompter}
+            script={script}
+            duration={duration}
+            status={status === "recording" || status === "paused" ? status : "recording"}
+            isTestMode={isTestMode}
+            testSeconds={QUICK_TEST_SECONDS}
+            scrollSpeed={scrollSpeed}
+            fontSize={fontSize}
+            onScrollSpeedChange={setScrollSpeed}
+            onFontSizeChange={setFontSize}
+          />
           <ScriptPanel
             script={script}
             onScriptChange={setScript}
@@ -93,7 +119,13 @@ export default function RecordingStudio() {
             duration={duration}
             isTestMode={isTestMode}
             testSeconds={QUICK_TEST_SECONDS}
-            fullscreen={isLive}
+            fullscreen={isLive && !useFloatingPrompter}
+            hidePrompter={useFloatingPrompter}
+            screenMode={screenEnabled}
+            scrollSpeed={scrollSpeed}
+            fontSize={fontSize}
+            onScrollSpeedChange={setScrollSpeed}
+            onFontSizeChange={setFontSize}
           />
           <AudioRecorder
             onSaved={() => {
@@ -109,6 +141,7 @@ export default function RecordingStudio() {
             enhancerEnabled={enhancerEnabled}
             monitorMuted={monitorMuted}
             onMonitorMutedChange={handleMonitorChange}
+            screenEnabled={screenEnabled}
             compact={isLive}
           />
         </div>
@@ -126,6 +159,8 @@ export default function RecordingStudio() {
             onEnhancerChange={handleEnhancerChange}
             monitorMuted={monitorMuted}
             onMonitorMutedChange={handleMonitorChange}
+            screenEnabled={screenEnabled}
+            onScreenChange={handleScreenChange}
             disabled={isLive}
             isLive={isLive}
           />

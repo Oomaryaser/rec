@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDuration, formatFileSize } from "@/lib/audio";
+import { isVideoMimeType } from "@/lib/screen";
 import AudioPlayer from "@/components/AudioPlayer";
 
 interface Recording {
@@ -123,12 +124,21 @@ export default function RecordingsList({
             </div>
 
             {playingId === rec.id && (
-              <AudioPlayer
-                src={`/api/recordings/${rec.id}`}
-                outputDeviceId={outputDeviceId}
-                autoPlay
-                className="mt-3 w-full"
-              />
+              isVideoMimeType(rec.mimeType) ? (
+                <video
+                  src={`/api/recordings/${rec.id}`}
+                  controls
+                  autoPlay
+                  className="mt-3 w-full rounded-lg bg-black"
+                />
+              ) : (
+                <AudioPlayer
+                  src={`/api/recordings/${rec.id}`}
+                  outputDeviceId={outputDeviceId}
+                  autoPlay
+                  className="mt-3 w-full"
+                />
+              )
             )}
           </li>
         ))}

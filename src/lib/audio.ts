@@ -33,6 +33,10 @@ export function formatFileSize(bytes: number): string {
 }
 
 export function getExtensionFromMime(mimeType: string): string {
+  if (mimeType.startsWith("video/")) {
+    if (mimeType.includes("mp4")) return "mp4";
+    return "webm";
+  }
   if (mimeType.includes("webm")) return "webm";
   if (mimeType.includes("ogg")) return "ogg";
   if (mimeType.includes("mp4")) return "m4a";

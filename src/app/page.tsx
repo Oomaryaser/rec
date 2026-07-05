@@ -8,10 +8,10 @@ export default function Home() {
       <main className="mx-auto flex min-h-screen max-w-3xl flex-col px-3 py-4 sm:px-4 sm:py-6">
         <header className="mb-4 shrink-0 text-center sm:mb-6">
           <h1 className="text-xl font-bold tracking-tight text-zinc-900 sm:text-2xl dark:text-zinc-50">
-            نظام تسجيل الصوت
+            نظام تسجيل الصوت والشاشة
           </h1>
           <p className="mt-1 text-xs text-zinc-500 sm:text-sm">
-            سكريبت · تسجيل · MP3
+            سكريبت · تسجيل · شاشة · MP3
           </p>
         </header>
 
