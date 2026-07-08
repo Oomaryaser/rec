@@ -68,12 +68,12 @@ export function mp4OutputName(inputName: string): string {
   return `${base || "converted"}.mp4`;
 }
 
-export async function convertWebmToMp4(
-  file: File,
+export async function convertBlobToMp4(
+  blob: Blob,
   onProgress?: (p: ConvertProgress) => void
 ): Promise<Blob> {
-  const validation = validateWebmFile(file);
-  if (validation) throw new Error(validation);
+  if (blob.size === 0) throw new Error("الملف فارغ");
+  if (blob.size > MAX_FILE_SIZE) throw new Error("الملف كبير جداً — الحد الأقصى 500 MB");
 
   const ffmpeg = await loadFFmpeg(onProgress);
   const inputName = "input.webm";
@@ -85,7 +85,7 @@ export async function convertWebmToMp4(
     message: "جاري قراءة الملف...",
   });
 
-  await ffmpeg.writeFile(inputName, await fetchFile(file));
+  await ffmpeg.writeFile(inputName, await fetchFile(blob));
 
   const progressHandler = ({ progress }: { progress: number }) => {
     onProgress?.({
@@ -132,4 +132,38 @@ export async function convertWebmToMp4(
 
   const bytes = data instanceof Uint8Array ? data : new TextEncoder().encode(String(data));
   return new Blob([new Uint8Array(bytes)], { type: "video/mp4" });
+}
+
+export async function convertWebmToMp4(
+  file: File,
+  onProgress?: (p: ConvertProgress) => void
+): Promise<Blob> {
+  const validation = validateWebmFile(file);
+  if (validation) throw new Error(validation);
+  return convertBlobToMp4(file, onProgress);
+}
+
+/** يحوّل WebM إلى MP4 إذا لزم — وإلا يعيد الملف كما هو */
+export async function ensureMp4Blob(
+  blob: Blob,
+  mimeType: string,
+  onProgress?: (p: ConvertProgress) => void
+): Promise<{ blob: Blob; mimeType: string }> {
+  const type = (mimeType || blob.type || "").toLowerCase();
+  if (type.includes("mp4") || type.includes("m4v")) {
+    return { blob, mimeType: type || "video/mp4" };
+  }
+
+  if (type.includes("webm")) {
+    const mp4 = await convertBlobToMp4(blob, onProgress);
+    return { blob: mp4, mimeType: "video/mp4" };
+  }
+
+  // أي فيديو غير mp4 نحاول تحويله
+  if (type.startsWith("video/")) {
+    const mp4 = await convertBlobToMp4(blob, onProgress);
+    return { blob: mp4, mimeType: "video/mp4" };
+  }
+
+  return { blob, mimeType: type || blob.type };
 }

@@ -7,11 +7,12 @@ export const HIGH_QUALITY_SCREEN_CONSTRAINTS: MediaTrackConstraints = {
 };
 
 const VIDEO_MIME_CANDIDATES = [
+  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/mp4;codecs=avc1,mp4a.40.2",
+  "video/mp4",
   "video/webm;codecs=vp9,opus",
   "video/webm;codecs=vp8,opus",
   "video/webm",
-  "video/mp4;codecs=avc1,mp4a.40.2",
-  "video/mp4",
 ];
 
 export const HIGH_QUALITY_VIDEO_BITRATE = 12_000_000;

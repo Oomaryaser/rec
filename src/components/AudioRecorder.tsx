@@ -23,6 +23,7 @@ import {
   HIGH_QUALITY_VIDEO_BITRATE,
   stopStream,
 } from "@/lib/screen";
+import { ensureMp4Blob, type ConvertProgress } from "@/lib/webmToMp4";
 import AudioPlayer from "@/components/AudioPlayer";
 import ScreenPreview from "@/components/ScreenPreview";
 import WaveformVisualizer from "@/components/WaveformVisualizer";
@@ -68,6 +69,8 @@ export default function AudioRecorder({
   const [saving, setSaving] = useState(false);
   const [converting, setConverting] = useState(false);
   const [convertProgress, setConvertProgress] = useState(0);
+  const [convertMessage, setConvertMessage] = useState("");
+  const [downloadingMp4, setDownloadingMp4] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [initializingEnhancer, setInitializingEnhancer] = useState(false);
   const [isVideoRecording, setIsVideoRecording] = useState(false);
@@ -372,11 +375,44 @@ export default function AudioRecorder({
     chunksRef.current = [];
   };
 
-  const downloadInstant = () => {
+  const downloadInstant = async () => {
     if (!audioBlob || !audioUrl) return;
     setError(null);
+
     const name = recordingName.trim() || `تسجيل-${Date.now()}`;
-    const ext = getExtensionFromMime(mimeType || audioBlob.type);
+    const currentMime = mimeType || audioBlob.type;
+
+    // تسجيل شاشة (أو فيديو): نزّل دائماً كـ MP4
+    if (isVideoRecording || currentMime.startsWith("video/")) {
+      setDownloadingMp4(true);
+      setConvertProgress(0);
+      setConvertMessage("جاري تجهيز MP4...");
+      try {
+        const onProgress = (p: ConvertProgress) => {
+          setConvertProgress(p.progress);
+          setConvertMessage(p.message);
+        };
+        const { blob: mp4Blob } = await ensureMp4Blob(audioBlob, currentMime, onProgress);
+        const url = URL.createObjectURL(mp4Blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${name}.mp4`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch {
+        setError("فشل تجهيز MP4 — حاول مرة أخرى أو استخدم تبويب التحويل");
+      } finally {
+        setDownloadingMp4(false);
+        setConvertProgress(0);
+        setConvertMessage("");
+      }
+      return;
+    }
+
+    // صوت فقط: التحميل الفوري بالصيغة الأصلية
+    const ext = getExtensionFromMime(currentMime);
     const a = document.createElement("a");
     a.href = audioUrl;
     a.download = `${name}.${ext}`;
@@ -415,19 +451,42 @@ export default function AudioRecorder({
     setError(null);
     try {
       const name = recordingName.trim() || `تسجيل-${Date.now()}`;
-      const ext = getExtensionFromMime(mimeType || audioBlob.type);
+      let blobToSave = audioBlob;
+      let mimeToSave = mimeType || audioBlob.type;
+
+      if (isVideoRecording || mimeToSave.startsWith("video/")) {
+        setDownloadingMp4(true);
+        const { blob, mimeType: outMime } = await ensureMp4Blob(
+          audioBlob,
+          mimeToSave,
+          (p) => {
+            setConvertProgress(p.progress);
+            setConvertMessage(p.message);
+          }
+        );
+        blobToSave = blob;
+        mimeToSave = outMime;
+        setDownloadingMp4(false);
+        setConvertProgress(0);
+        setConvertMessage("");
+      }
+
+      const ext = getExtensionFromMime(mimeToSave);
       const formData = new FormData();
-      formData.append("audio", audioBlob, `${name}.${ext}`);
+      formData.append("audio", blobToSave, `${name}.${ext}`);
       formData.append("name", name);
       formData.append("duration", String(duration));
-      formData.append("mimeType", mimeType || audioBlob.type);
+      formData.append("mimeType", mimeToSave);
 
       const res = await fetch("/api/recordings", { method: "POST", body: formData });
       if (!res.ok) throw new Error("server");
       resetRecording();
       onSaved?.();
     } catch {
-      setError("فشل الحفظ على السيرفر — استخدم «تحميل فوري» فوراً لحفظ التسجيل على جهازك");
+      setDownloadingMp4(false);
+      setConvertProgress(0);
+      setConvertMessage("");
+      setError("فشل الحفظ على السيرفر — استخدم «تحميل MP4» فوراً لحفظ التسجيل على جهازك");
     } finally {
       setSaving(false);
     }
@@ -594,7 +653,9 @@ export default function AudioRecorder({
                 التسجيل جاهز — {formatDuration(duration)} · {formatFileSize(audioBlob.size)}
               </p>
               <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-300">
-                اضغط «تحميل فوري» الآن قبل أي شيء — لا تضغط تسجيل جديد!
+                {isVideoRecording
+                  ? "اضغط «تحميل MP4» — الملف يُنزَّل مباشرة بصيغة MP4"
+                  : "اضغط «تحميل فوري» الآن قبل أي شيء — لا تضغط تسجيل جديد!"}
               </p>
             </div>
           )}
@@ -623,7 +684,7 @@ export default function AudioRecorder({
             />
           )}
 
-          {converting && convertProgress > 0 && (
+          {(converting || downloadingMp4) && convertProgress > 0 && (
             <div className="space-y-1">
               <div className="h-2 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
                 <div
@@ -632,7 +693,9 @@ export default function AudioRecorder({
                 />
               </div>
               <p className="text-center text-xs text-zinc-500">
-                جاري تحويل MP3... {convertProgress}%
+                {downloadingMp4
+                  ? convertMessage || `جاري تجهيز MP4... ${convertProgress}%`
+                  : `جاري تحويل MP3... ${convertProgress}%`}
               </p>
             </div>
           )}
@@ -666,9 +729,14 @@ export default function AudioRecorder({
               <>
                 <button
                   onClick={downloadInstant}
-                  className="w-full rounded-xl bg-emerald-600 px-4 py-4 text-base font-bold text-white shadow-lg transition hover:bg-emerald-700 active:scale-[0.98]"
+                  disabled={downloadingMp4 || converting}
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-4 text-base font-bold text-white shadow-lg transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-50"
                 >
-                  ⚡ تحميل فوري — احفظ الآن
+                  {downloadingMp4
+                    ? `جاري تجهيز MP4... ${convertProgress}%`
+                    : isVideoRecording
+                      ? "⚡ تحميل MP4"
+                      : "⚡ تحميل فوري — احفظ الآن"}
                 </button>
                 <button
                   onClick={downloadAsMp3}
