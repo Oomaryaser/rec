@@ -65,11 +65,11 @@ export function buildAudioConstraints(
   enhancerEnabled = false
 ): MediaTrackConstraints {
   const base: MediaTrackConstraints = {
-    echoCancellation: enhancerEnabled,
+    echoCancellation: false,
     noiseSuppression: enhancerEnabled,
-    autoGainControl: enhancerEnabled,
-    sampleRate: 48000,
+    autoGainControl: false,
     channelCount: 1,
+    sampleRate: { ideal: 48000 },
   };
 
   if (deviceId) {

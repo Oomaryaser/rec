@@ -7,6 +7,8 @@ import {
   getExtensionFromMime,
   formatFileSize,
   QUICK_TEST_SECONDS,
+  AUDIO_RECORD_BITRATE,
+  createMediaRecorder,
 } from "@/lib/audio";
 import {
   applyAudioOutput,
@@ -86,6 +88,8 @@ export default function AudioRecorder({
   const testTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTestModeRef = useRef(false);
   const isLiveRef = useRef(false);
+  const contextKeepAliveRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const visibilityHandlerRef = useRef<(() => void) | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
 
   const setTestMode = useCallback(
@@ -143,6 +147,12 @@ export default function AudioRecorder({
     if (testTimeoutRef.current) clearTimeout(testTimeoutRef.current);
     testTimeoutRef.current = null;
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    if (contextKeepAliveRef.current) clearInterval(contextKeepAliveRef.current);
+    contextKeepAliveRef.current = null;
+    if (visibilityHandlerRef.current) {
+      document.removeEventListener("visibilitychange", visibilityHandlerRef.current);
+      visibilityHandlerRef.current = null;
+    }
     stopMonitor();
     stopStream(screenStreamRef.current);
     screenStreamRef.current = null;
@@ -216,25 +226,47 @@ export default function AudioRecorder({
       streamRef.current = chain.outputStream;
       setAnalyser(chain.analyser);
 
+      contextKeepAliveRef.current = setInterval(() => {
+        if (chain.audioContext.state === "suspended") {
+          chain.audioContext.resume().catch(() => {});
+        }
+      }, 500);
+
+      const onVisibility = () => {
+        if (document.visibilityState === "visible") {
+          chain.audioContext.resume().catch(() => {});
+        }
+      };
+      visibilityHandlerRef.current = onVisibility;
+      document.addEventListener("visibilitychange", onVisibility);
+
       await startMonitor(chain.outputStream, monitorMutedRef.current);
 
       const recordStream = withScreen
         ? combineScreenAndAudio(screenStream!, chain.outputStream)
         : chain.outputStream;
 
+      if (recordStream.getAudioTracks().length === 0) {
+        throw new Error("no-audio-track");
+      }
+
       const selectedMime = withScreen ? getBestVideoMimeType() : getBestMimeType();
       setMimeType(selectedMime);
 
-      const recorder = new MediaRecorder(recordStream, {
-        mimeType: selectedMime,
-        audioBitsPerSecond: 256_000,
-        ...(withScreen ? { videoBitsPerSecond: HIGH_QUALITY_VIDEO_BITRATE } : {}),
+      const recorder = createMediaRecorder(recordStream, selectedMime, {
+        videoBitsPerSecond: withScreen ? HIGH_QUALITY_VIDEO_BITRATE : undefined,
       });
 
       chunksRef.current = [];
 
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, { type: selectedMime });
+        if (blob.size === 0) {
+          setError("التسجيل فارغ — تحقق من الميكروفون وحاول مرة أخرى");
+          setStatus("idle");
+          cleanup();
+          return;
+        }
         const url = URL.createObjectURL(blob);
         if (audioUrl) URL.revokeObjectURL(audioUrl);
         setAudioBlob(blob);
@@ -269,19 +301,22 @@ export default function AudioRecorder({
           stopRecording();
         }, QUICK_TEST_SECONDS * 1000);
       }
-    } catch {
+    } catch (err) {
       setInitializingEnhancer(false);
       setTestMode(false);
       setIsVideoRecording(false);
       stopStream(screenStreamRef.current);
       screenStreamRef.current = null;
       setScreenPreviewStream(null);
+      const code = err instanceof Error ? err.message : "";
       setError(
-        withScreen
-          ? "تعذّر تسجيل الشاشة. تأكد من اختيار نافذة أو شاشة ومنح الإذن."
-          : enhancerEnabled
-            ? "تعذّر تشغيل عزل الضوضاء. جرّب إيقاف المحسّن أو تحقق من إذن الميكروفون."
-            : "تعذّر الوصول للميكروفون. تأكد من منح الإذن واختيار جهاز إدخال صحيح."
+        code === "no-audio-track"
+          ? "لم يُكتشف صوت من الميكروفون — تحقق من الجهاز والإذن"
+          : withScreen
+            ? "تعذّر تسجيل الشاشة. تأكد من اختيار نافذة أو شاشة ومنح الإذن."
+            : enhancerEnabled
+              ? "تعذّر تشغيل عزل الضوضاء. جرّب إيقاف المحسّن أو تحقق من إذن الميكروفون."
+              : "تعذّر الوصول للميكروفون. تأكد من منح الإذن واختيار جهاز إدخال صحيح."
       );
     }
   };
@@ -314,9 +349,14 @@ export default function AudioRecorder({
 
   const stopRecording = () => {
     if (timerRef.current) clearInterval(timerRef.current);
-    if (mediaRecorderRef.current?.state !== "inactive") {
-      mediaRecorderRef.current?.stop();
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    try {
+      recorder.requestData();
+    } catch {
+      // optional API
     }
+    recorder.stop();
   };
 
   const resetRecording = () => {
@@ -417,7 +457,7 @@ export default function AudioRecorder({
                 ? `تجربة ${QUICK_TEST_SECONDS} ثوانٍ مع السكريبت`
                 : screenEnabled || isVideoRecording
                   ? `1080p · 60fps · 12Mbps${enhancerEnabled ? " · عزل AI" : ""}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`
-                  : `جودة عالية · 48kHz · MP3${enhancerEnabled ? " · عزل AI" : " · صوت خام"}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`}
+                  : `48kHz · 320kbps · MP3${enhancerEnabled ? " · عزل AI" : " · صوت خام"}${hasScript && status === "idle" ? " · السكريبت جاهز" : ""}`}
             </p>
           )}
         </div>

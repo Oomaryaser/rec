@@ -11,14 +11,16 @@ import { getScreenRecordingEnabled, saveScreenRecordingEnabled } from "@/lib/scr
 import { QUICK_TEST_SECONDS } from "@/lib/audio";
 import { SCROLL_SPEED_DEFAULT } from "@/lib/script";
 import FloatingScriptPrompter from "@/components/FloatingScriptPrompter";
+import WebmToMp4Converter from "@/components/WebmToMp4Converter";
 
 type RecorderStatus = "idle" | "recording" | "paused" | "preview";
-type Tab = "record" | "settings" | "saved";
+type Tab = "record" | "convert" | "settings" | "saved";
 
 const SCRIPT_STORAGE_KEY = "audio-recorder-script";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "record", label: "تسجيل" },
+  { id: "convert", label: "تحويل MP4" },
   { id: "settings", label: "إعدادات" },
   { id: "saved", label: "محفوظات" },
 ];
@@ -146,6 +148,8 @@ export default function RecordingStudio() {
           />
         </div>
       )}
+
+      {tab === "convert" && !isLive && <WebmToMp4Converter />}
 
       {tab === "settings" && !isLive && (
         <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">

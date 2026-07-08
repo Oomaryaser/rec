@@ -51,7 +51,7 @@ async function ensureRNNoiseLoaded(audioContext: AudioContext): Promise<void> {
 /** تحميل مسبق لعزل الضوضاء — يُسرّع بدء التسجيل */
 export async function preloadNoiseSuppression(): Promise<void> {
   if (typeof window === "undefined") return;
-  const ctx = new AudioContext({ sampleRate: 48000 });
+  const ctx = new AudioContext();
   try {
     await ensureRNNoiseLoaded(ctx);
   } finally {
@@ -59,124 +59,73 @@ export async function preloadNoiseSuppression(): Promise<void> {
   }
 }
 
-function createNoiseGate(
-  audioContext: AudioContext,
-  threshold = 0.012,
-  attack = 0.01,
-  release = 0.15
-): { input: GainNode; output: GainNode; dispose: () => void } {
-  const input = audioContext.createGain();
-  const output = audioContext.createGain();
-  const levelAnalyser = audioContext.createAnalyser();
-  levelAnalyser.fftSize = 512;
-  levelAnalyser.smoothingTimeConstant = 0.4;
-
-  input.connect(levelAnalyser);
-  input.connect(output);
-
-  const data = new Uint8Array(levelAnalyser.fftSize);
-  let gateOpen = false;
-  let rafId = 0;
-
-  const tick = () => {
-    levelAnalyser.getByteTimeDomainData(data);
-    let sum = 0;
-    for (let i = 0; i < data.length; i++) {
-      const v = (data[i] - 128) / 128;
-      sum += v * v;
-    }
-    const rms = Math.sqrt(sum / data.length);
-    const now = audioContext.currentTime;
-
-    if (rms > threshold) {
-      output.gain.setTargetAtTime(1, now, attack);
-      gateOpen = true;
-    } else if (gateOpen) {
-      output.gain.setTargetAtTime(0.0001, now, release);
-      gateOpen = false;
-    }
-
-    rafId = requestAnimationFrame(tick);
-  };
-
-  rafId = requestAnimationFrame(tick);
-
-  return {
-    input,
-    output,
-    dispose: () => cancelAnimationFrame(rafId),
-  };
+async function createProcessingContext(): Promise<AudioContext> {
+  const ctx = new AudioContext();
+  await ctx.resume();
+  return ctx;
 }
 
 export async function createAudioEnhancer(
   rawStream: MediaStream,
   enabled: boolean
 ): Promise<AudioEnhancerChain> {
-  const audioContext = new AudioContext({ sampleRate: 48000 });
-  await audioContext.resume();
-
+  const audioContext = await createProcessingContext();
   const source = audioContext.createMediaStreamSource(rawStream);
   const analyser = audioContext.createAnalyser();
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = 0;
 
-  if (!enabled) {
-    source.connect(analyser);
-    const silentSink = audioContext.createGain();
-    silentSink.gain.value = 0;
-    analyser.connect(silentSink);
-    silentSink.connect(audioContext.destination);
+  const destination = audioContext.createMediaStreamDestination();
+  const monitorSink = audioContext.createGain();
+  monitorSink.gain.value = 0;
+  monitorSink.connect(audioContext.destination);
 
-    return {
-      outputStream: rawStream,
-      analyser,
-      audioContext,
-      dispose: () => {
-        audioContext.close().catch(() => {});
-      },
-    };
+  let disposeExtra: (() => void) | null = null;
+
+  if (!enabled) {
+    source.connect(destination);
+    source.connect(analyser);
+    analyser.connect(monitorSink);
+  } else {
+    try {
+      const { RNNoiseNode } = await loadRNNoiseModule();
+      await ensureRNNoiseLoaded(audioContext);
+
+      const rnnoise = new RNNoiseNode(audioContext);
+      rnnoise.update(true);
+
+      const dry = audioContext.createGain();
+      dry.gain.value = 1;
+      const wet = audioContext.createGain();
+      wet.gain.value = 0.35;
+
+      source.connect(dry);
+      source.connect(rnnoise);
+      rnnoise.connect(wet);
+      dry.connect(destination);
+      wet.connect(destination);
+      rnnoise.connect(analyser);
+      analyser.connect(monitorSink);
+
+      disposeExtra = () => rnnoise.update(false);
+    } catch {
+      source.connect(destination);
+      source.connect(analyser);
+      analyser.connect(monitorSink);
+    }
   }
 
-  const { RNNoiseNode } = await loadRNNoiseModule();
-  await ensureRNNoiseLoaded(audioContext);
-
-  const rnnoise = new RNNoiseNode(audioContext);
-  rnnoise.update(true);
-
-  const highpass = audioContext.createBiquadFilter();
-  highpass.type = "highpass";
-  highpass.frequency.value = 100;
-  highpass.Q.value = 0.9;
-
-  const gate = createNoiseGate(audioContext, 0.01, 0.008, 0.12);
-
-  const compressor = audioContext.createDynamicsCompressor();
-  compressor.threshold.value = -22;
-  compressor.knee.value = 18;
-  compressor.ratio.value = 6;
-  compressor.attack.value = 0.004;
-  compressor.release.value = 0.18;
-
-  const gain = audioContext.createGain();
-  gain.gain.value = 1.25;
-
-  const destination = audioContext.createMediaStreamDestination();
-
-  source.connect(highpass);
-  highpass.connect(rnnoise);
-  rnnoise.connect(gate.input);
-  gate.output.connect(compressor);
-  compressor.connect(gain);
-  gain.connect(analyser);
-  gain.connect(destination);
+  const outputStream = destination.stream;
+  if (outputStream.getAudioTracks().length === 0) {
+    throw new Error("no-audio-track");
+  }
 
   return {
-    outputStream: destination.stream,
+    outputStream,
     analyser,
     audioContext,
     dispose: () => {
-      rnnoise.update(false);
-      gate.dispose();
+      disposeExtra?.();
       audioContext.close().catch(() => {});
     },
   };

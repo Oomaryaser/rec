@@ -11,7 +11,7 @@ export default function Home() {
             نظام تسجيل الصوت والشاشة
           </h1>
           <p className="mt-1 text-xs text-zinc-500 sm:text-sm">
-            سكريبت · تسجيل · شاشة · MP3
+            سكريبت · تسجيل · شاشة · تحويل MP4
           </p>
         </header>
 

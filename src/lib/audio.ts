@@ -2,9 +2,11 @@ export const HIGH_QUALITY_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: false,
   noiseSuppression: false,
   autoGainControl: false,
-  sampleRate: 48000,
-  channelCount: 2,
+  channelCount: 1,
+  sampleRate: { ideal: 48000 },
 };
+
+export const AUDIO_RECORD_BITRATE = 320_000;
 
 const MIME_CANDIDATES = [
   "audio/webm;codecs=opus",
@@ -16,6 +18,31 @@ const MIME_CANDIDATES = [
 export function getBestMimeType(): string {
   if (typeof MediaRecorder === "undefined") return "audio/webm";
   return MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type)) ?? "audio/webm";
+}
+
+export function createMediaRecorder(
+  stream: MediaStream,
+  mimeType: string,
+  options?: { videoBitsPerSecond?: number }
+): MediaRecorder {
+  const withVideo = mimeType.startsWith("video/");
+  const fullOptions: MediaRecorderOptions = {
+    mimeType,
+    audioBitsPerSecond: AUDIO_RECORD_BITRATE,
+    ...(withVideo && options?.videoBitsPerSecond
+      ? { videoBitsPerSecond: options.videoBitsPerSecond }
+      : {}),
+  };
+
+  try {
+    return new MediaRecorder(stream, fullOptions);
+  } catch {
+    try {
+      return new MediaRecorder(stream, { mimeType });
+    } catch {
+      return new MediaRecorder(stream);
+    }
+  }
 }
 
 export function formatDuration(seconds: number): string {

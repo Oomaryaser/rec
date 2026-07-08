@@ -43,3 +43,7 @@ next-env.d.ts
 # saved recordings (keep folder structure)
 /data/recordings/*
 !/data/recordings/.gitkeep
+
+# ffmpeg wasm (copied on postinstall)
+/public/ffmpeg/ffmpeg-core.js
+/public/ffmpeg/ffmpeg-core.wasm

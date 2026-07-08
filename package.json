@@ -7,9 +7,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "mkdir -p public/rnnoise && cp node_modules/simple-rnnoise-wasm/dist/rnnoise.wasm node_modules/simple-rnnoise-wasm/dist/rnnoise.worklet.js public/rnnoise/"
+    "postinstall": "mkdir -p public/rnnoise public/ffmpeg && cp node_modules/simple-rnnoise-wasm/dist/rnnoise.wasm node_modules/simple-rnnoise-wasm/dist/rnnoise.worklet.js public/rnnoise/ && cp node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.js node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.wasm public/ffmpeg/"
   },
   "dependencies": {
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
     "lamejs": "^1.2.1",
     "next": "16.2.10",
     "react": "19.2.4",

@@ -64,7 +64,7 @@ export default function AudioEnhancerToggle({
 
       {enabled && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {["RNNoise AI", "Noise Gate", "موازنة"].map((tag) => (
+          {["RNNoise AI", "48kHz"].map((tag) => (
             <span
               key={tag}
               className="rounded-md bg-emerald-100/80 px-2 py-0.5 text-[10px] text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
